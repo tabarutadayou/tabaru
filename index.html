@@ -52,9 +52,9 @@ input{width:100%;min-height:44px;border:1px solid #D8D2CC;border-radius:10px;pad
   <div class="sub" id="source"></div>
   <button class="btn" id="go">못 고르겠어, 골라줘</button>
   <details>
-    <summary>설정 (구글 API 키)</summary>
-    <p class="sub">키를 넣으면 주변의 실제 가게와 평점이 나와요. 키는 이 기기에만 저장돼요.</p>
-    <input id="key" type="password" autocomplete="off" aria-label="구글 API 키" placeholder="Places API (New) 키">
+    <summary>설정 (카카오 키)</summary>
+    <p class="sub">키를 넣으면 주변의 실제 식당이 나와요. 키는 이 기기에만 저장돼요.</p>
+    <input id="key" type="password" autocomplete="off" aria-label="카카오 JavaScript 키" placeholder="JavaScript 키">
     <button class="btn line" id="save">저장하고 다시 검색</button>
   </details>
 </main>
@@ -70,7 +70,6 @@ input{width:100%;min-height:44px;border:1px solid #D8D2CC;border-radius:10px;pad
   <h1 id="dName"></h1>
   <div class="sub" id="dInfo"></div>
   <div class="box"><h1 id="dRate"></h1><div class="sub" id="dCount"></div></div>
-  <a class="btn line" id="dGoogle" target="_blank" rel="noopener">Google 지도에서 리뷰 보기</a>
   <a class="btn kakao" id="dKakao" target="_blank" rel="noopener">카카오맵에서 보기</a>
   <a class="btn naver" id="dNaver" target="_blank" rel="noopener">네이버지도에서 보기</a>
   <a class="btn" id="dRoute" target="_blank" rel="noopener">길찾기 (카카오맵)</a>
@@ -92,8 +91,8 @@ const SEASON = m => m>=3&&m<=5 ? ['봄','쌈밥'] : m>=6&&m<=8 ? ['여름','콩�
 let weather='맑음', cat='전체', pos=null, shops=[], current=null, lastPick=-1, seq=0, temp=null;
 const cache = new Map();
 const store = {
-  get(){ try { return localStorage.getItem('gkey')||'' } catch { return '' } },
-  set(v){ try { localStorage.setItem('gkey',v) } catch {} }
+  get(){ try { return localStorage.getItem('kkey')||'' } catch { return '' } },
+  set(v){ try { localStorage.setItem('kkey',v) } catch {} }
 };
 let key = store.get();
 
@@ -116,32 +115,44 @@ function sample(){
     rating:(4.5-n*0.1).toFixed(1), count:320-n*50, demo:true
   }));
 }
+let sdk=null;
+function loadKakao(){
+  if(!sdk) sdk=new Promise((ok,no)=>{
+    const t=document.createElement('script');
+    t.src='https://dapi.kakao.com/v2/maps/sdk.js?autoload=false&libraries=services&appkey='+encodeURIComponent(key);
+    t.onload=()=>window.kakao?.maps ? kakao.maps.load(ok) : no(new Error('SDK'));
+    t.onerror=()=>{ sdk=null; t.remove(); no(new Error('키 또는 도메인 확인')); };
+    document.head.append(t);
+  });
+  return sdk;
+}
+function find(word){
+  return new Promise((ok,no)=>{
+    const K=kakao.maps.services;
+    new K.Places().keywordSearch(word,(data,status)=>{
+      if(status===K.Status.OK) ok(data);
+      else if(status===K.Status.ZERO_RESULT) ok([]);
+      else no(new Error(status));
+    },{location:new kakao.maps.LatLng(pos.lat,pos.lng), radius:1000, sort:K.SortBy.DISTANCE, category_group_code:'FD6'});
+  });
+}
 async function search(){
   if(!key || !pos) return sample();
-  const q = cat==='전체' ? '점심 '+keywords().join(' ')+' '+SEASON(new Date().getMonth()+1)[1] : cat+' '+keywords()[0];
-  const id = q+'|'+pos.lat.toFixed(3)+','+pos.lng.toFixed(3);
+  const words = cat==='전체' ? [...keywords(), SEASON(new Date().getMonth()+1)[1]] : keywords();
+  const id = cat+'|'+words.join()+'|'+pos.lat.toFixed(3)+','+pos.lng.toFixed(3);
   if(cache.has(id)) return cache.get(id);
-  const res = await fetch('https://places.googleapis.com/v1/places:searchText',{
-    method:'POST',
-    headers:{'Content-Type':'application/json','X-Goog-Api-Key':key,
-      'X-Goog-FieldMask':'places.displayName,places.location,places.rating,places.userRatingCount,places.formattedAddress,places.googleMapsUri'},
-    body:JSON.stringify({textQuery:q, languageCode:'ko', pageSize:20,
-      locationBias:{circle:{center:{latitude:pos.lat,longitude:pos.lng},radius:800}}})
-  });
-  if(!res.ok) throw new Error(res.status);
-  const data = await res.json();
-  const out = (data.places||[]).map(p=>{
-    const at={lat:p.location.latitude,lng:p.location.longitude}, m=distance(pos,at);
-    return {name:p.displayName.text, cat:cat==='전체'?'식':cat[0], m, ...at,
-      info:'약 '+m+'m · 도보 '+Math.max(1,Math.round(m*1.3/70))+'분', address:p.formattedAddress,
-      rating:p.rating?.toFixed(1), count:p.userRatingCount||0, url:p.googleMapsUri};
-  }).filter(s=>s.m<=1500)
-    // 리뷰가 적은 가게의 평점은 낮춰서 정렬
-    .sort((a,b)=>score(b)-score(a));
+  await loadKakao();
+  let found = (await Promise.all(words.map(find))).flat();
+  // 메뉴 검색 결과가 없으면 음식 종류로 다시 검색
+  if(!found.length && cat!=='전체') found = await find(cat);
+  const out = [...new Map(found.map(p=>[p.id,p])).values()].map(p=>{
+    const m=Number(p.distance), type=(p.category_name||'').split(' > ').slice(1).join(' · ');
+    return {name:p.place_name, cat:(p.category_name||'').split(' > ')[1]?.[0]||'식', m, lat:Number(p.y), lng:Number(p.x),
+      info:'약 '+m+'m · 도보 '+Math.max(1,Math.round(m*1.3/70))+'분', type, address:p.road_address_name||p.address_name, url:p.place_url};
+  }).sort((a,b)=>a.m-b.m);
   cache.set(id,out);
   return out;
 }
-const score = s => s.rating ? (s.count*s.rating + 30*4.0)/(s.count+30) : 0;
 
 async function render(){
   const mine=++seq;
@@ -154,38 +165,37 @@ async function render(){
   $('list').replaceChildren(el('p','sub','찾는 중…'));
   let result, message='';
   try { result = await search(); }
-  catch(e){ result=[]; message='검색에 실패했어요 ('+e.message+'). API 키와 연결 상태를 확인해 주세요.'; }
+  catch(e){ result=[]; message='검색에 실패했어요 ('+e.message+'). 카카오 키, 도메인 등록, 카카오맵 사용 설정을 확인해 주세요.'; }
   if(mine!==seq) return;
   shops=result; $('go').disabled=!shops.length;
   $('list').replaceChildren(...shops.map(s=>{
     const b=el('button','card'), t=el('span');
-    t.append(el('strong',null,s.name), el('small',null,s.info), el('small',null,s.rating?'★ '+s.rating+' · 리뷰 '+s.count:'평점 없음'));
+    t.append(el('strong',null,s.name), el('small',null,s.info), el('small',null,s.demo?'★ '+s.rating+' · 리뷰 '+s.count:s.type));
     b.append(el('span','ico',s.cat), t); b.onclick=()=>open_(s); return b;
   }));
-  if(!shops.length) $('list').replaceChildren(el('p','sub',message||'1.5km 안에서 찾지 못했어요. 다른 종류를 골라보세요.'));
-  $('source').textContent = shops[0]?.demo ? '예시 데이터예요 (실제 가게 아님)' : shops.length ? '가게·평점 출처: Google Maps' : '';
+  if(!shops.length) $('list').replaceChildren(el('p','sub',message||'1km 안에서 찾지 못했어요. 다른 종류를 골라보세요.'));
+  $('source').textContent = shops[0]?.demo ? '예시 데이터예요 (실제 가게 아님)' : shops.length ? '가까운 순 · 출처: 카카오맵' : '';
 }
 function show(id){ for(const v of ['home','pick','detail']) $(v).hidden = v!==id; scrollTo(0,0); }
 function open_(s){
   current=s;
   $('dName').textContent=s.name;
   $('dInfo').textContent=[s.info,s.address].filter(Boolean).join(' · ');
-  $('dRate').textContent=s.rating?'★ '+s.rating:'평점 없음';
-  $('dCount').textContent=s.demo?'예시 수치':'리뷰 '+s.count+'개 · Google Maps';
+  $('dRate').textContent=s.demo?'★ '+s.rating:'평점은 카카오맵에서';
+  $('dCount').textContent=s.demo?'예시 수치':(s.type||'음식점');
   const q=encodeURIComponent(s.name);
-  $('dGoogle').hidden=!s.url; if(s.url) $('dGoogle').href=s.url;
-  $('dKakao').href='https://map.kakao.com/link/search/'+q;
+  $('dKakao').href=s.url||'https://map.kakao.com/link/search/'+q;
   $('dNaver').href='https://map.naver.com/p/search/'+q;
   $('dRoute').hidden=!!s.demo;
   if(!s.demo) $('dRoute').href='https://map.kakao.com/link/to/'+encodeURIComponent(s.name.replaceAll(',',' '))+','+s.lat+','+s.lng;
   show('detail');
 }
 function pickOne(){
-  const pool=shops.slice(0,8);
+  const pool=shops.slice(0,15);
   let i; do { i=Math.floor(Math.random()*pool.length) } while(pool.length>1 && i===lastPick);
   lastPick=i; current=pool[i];
   $('pickCard').replaceChildren(el('div','ico',current.cat), el('h1',null,current.name), el('div','sub',current.info),
-    el('div',null,current.rating?'★ '+current.rating+(current.demo?' (예시)':' (Google Maps)'):'평점 없음'));
+    el('div',null,current.demo?'★ '+current.rating+' (예시)':current.type));
   show('pick');
 }
 $('go').onclick=pickOne;
@@ -193,7 +203,7 @@ $('again').onclick=pickOne;
 $('choose').onclick=()=>open_(current);
 document.querySelectorAll('[data-back]').forEach(b=>b.onclick=()=>show('home'));
 $('key').value=key;
-$('save').onclick=()=>{ key=$('key').value.trim(); store.set(key); cache.clear(); render(); };
+$('save').onclick=()=>{ key=$('key').value.trim(); store.set(key); location.reload(); };
 
 async function loadWeather(){
   const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${pos.lat.toFixed(3)}&longitude=${pos.lng.toFixed(3)}&current=temperature_2m,precipitation,weather_code`);
