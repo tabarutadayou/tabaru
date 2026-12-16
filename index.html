@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="점심추천">
+<title>점심 뭐 먹지</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#fff;color:#1F1B18;font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
+main{max-width:480px;margin:0 auto;min-height:100dvh;padding:calc(env(safe-area-inset-top) + 20px) 20px calc(env(safe-area-inset-bottom) + 20px);display:flex;flex-direction:column;gap:14px}
+h1{margin:0;font-size:28px;font-weight:800}
+button,input{font:inherit;color:inherit}
+button{min-height:44px;cursor:pointer}
+.sub{font-size:14px;color:#5F5852}
+.row{display:flex;gap:8px}
+.chip{flex:1;border:1px solid #D8D2CC;background:#fff;border-radius:12px;font-size:14px;padding:0 4px}
+.chip[aria-pressed=true]{background:#1F1B18;color:#fff;border-color:#1F1B18}
+.rec{background:#FFF1E8;border-radius:16px;padding:14px 16px}
+.rec b{display:block;font-size:13px;color:#8F300A}
+.rec span{font-size:18px;font-weight:700}
+.card{display:flex;gap:12px;align-items:center;width:100%;text-align:left;padding:12px;border:1px solid #E6E1DC;border-radius:16px;background:#fff;margin-bottom:10px}
+.ico{width:56px;height:56px;flex:none;border-radius:12px;background:#F3EFEB;color:#8F300A;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800}
+.card strong{display:block;font-size:16px}
+.card small{display:block;font-size:13px;color:#5F5852}
+.btn{display:flex;align-items:center;justify-content:center;min-height:54px;width:100%;border-radius:16px;border:1px solid #B23C0C;background:#B23C0C;color:#fff;font-size:17px;font-weight:700;text-decoration:none}
+.btn.line{background:#fff;color:#8F300A}
+.btn.kakao{background:#FEE500;border-color:#FEE500;color:#1F1B18}
+.btn.naver{background:#0B6B35;border-color:#0B6B35}
+.link{border:0;background:none;padding:0;text-align:left;font-size:15px}
+.big{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;background:#FFF1E8;border-radius:24px;padding:24px}
+.big .ico{width:140px;height:140px;border-radius:70px;font-size:32px;background:#fff}
+.box{border:1px solid #E6E1DC;border-radius:16px;padding:16px}
+details{font-size:14px}
+summary{min-height:44px;display:flex;align-items:center}
+input{width:100%;min-height:44px;border:1px solid #D8D2CC;border-radius:10px;padding:0 12px;font-size:16px;margin-bottom:8px}
+</style>
+</head>
+<body>
+<main id="home">
+  <div class="sub" id="loc">위치 확인 중…</div>
+  <h1>오늘 점심 뭐 먹지?</h1>
+  <div class="row" id="weathers"></div>
+  <div class="rec"><b id="headline"></b><span id="menu"></span></div>
+  <div class="row" id="cats"></div>
+  <div id="list" aria-live="polite"></div>
+  <div class="sub" id="source"></div>
+  <button class="btn" id="go">못 고르겠어, 골라줘</button>
+  <details>
+    <summary>설정 (구글 API 키)</summary>
+    <p class="sub">키를 넣으면 주변의 실제 가게와 평점이 나와요. 키는 이 기기에만 저장돼요.</p>
+    <input id="key" type="password" autocomplete="off" aria-label="구글 API 키" placeholder="Places API (New) 키">
+    <button class="btn line" id="save">저장하고 다시 검색</button>
+  </details>
+</main>
+<main id="pick" hidden>
+  <button class="link" data-back>← 홈으로</button>
+  <h1>오늘은 이거 어때요?</h1>
+  <div class="big" id="pickCard"></div>
+  <button class="btn line" id="again">다른 거 골라줘</button>
+  <button class="btn" id="choose">여기로 갈래</button>
+</main>
+<main id="detail" hidden>
+  <button class="link" data-back>← 목록으로</button>
+  <h1 id="dName"></h1>
+  <div class="sub" id="dInfo"></div>
+  <div class="box"><h1 id="dRate"></h1><div class="sub" id="dCount"></div></div>
+  <a class="btn line" id="dGoogle" target="_blank" rel="noopener">Google 지도에서 리뷰 보기</a>
+  <a class="btn kakao" id="dKakao" target="_blank" rel="noopener">카카오맵에서 보기</a>
+  <a class="btn naver" id="dNaver" target="_blank" rel="noopener">네이버지도에서 보기</a>
+  <a class="btn" id="dRoute" target="_blank" rel="noopener">길찾기 (카카오맵)</a>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const CATS = ['전체','한식','일식','중식','양식'];
+const WEATHERS = ['맑음','비·눈','추움','더움'];
+const HEAD = {'맑음':'날 좋은 날엔','비·눈':'비나 눈 오는 날엔','추움':'추운 날엔 뜨끈하게','더움':'더운 날엔 시원하게'};
+// 날씨별 메뉴: [한식, 일식, 중식, 양식] — 여기를 고치면 추천이 바뀝니다
+const MENU = {
+  '맑음':['비빔밥','초밥','볶음밥','샌드위치'],
+  '비·눈':['칼국수','우동','짬뽕','파스타'],
+  '추움':['국밥','라멘','마라탕','스튜'],
+  '더움':['냉면','냉모밀','중국냉면','샐러드']
+};
+const SEASON = m => m>=3&&m<=5 ? ['봄','쌈밥'] : m>=6&&m<=8 ? ['여름','콩국수'] : m>=9&&m<=11 ? ['가을','버섯전골'] : ['겨울','굴국밥'];
+
+let weather='맑음', cat='전체', pos=null, shops=[], current=null, lastPick=-1, seq=0, temp=null;
+const cache = new Map();
+const store = {
+  get(){ try { return localStorage.getItem('gkey')||'' } catch { return '' } },
+  set(v){ try { localStorage.setItem('gkey',v) } catch {} }
+};
+let key = store.get();
+
+function el(tag, cls, text){ const e=document.createElement(tag); if(cls)e.className=cls; if(text!=null)e.textContent=text; return e; }
+function chips(box, items, value, pick){
+  box.replaceChildren(...items.map(v=>{ const b=el('button','chip',v); b.setAttribute('aria-pressed',v===value); b.onclick=()=>pick(v); return b; }));
+}
+function keywords(){
+  if(cat!=='전체') return [MENU[weather][CATS.indexOf(cat)-1]];
+  return MENU[weather].slice(0,3);
+}
+function distance(a,b){
+  const r=Math.PI/180, x=(b.lng-a.lng)*r*Math.cos((a.lat+b.lat)*r/2), y=(b.lat-a.lat)*r;
+  return Math.round(Math.hypot(x,y)*6371000);
+}
+function sample(){
+  const i = CATS.indexOf(cat)-1;
+  return (i<0?[0,1,2,3]:[i]).map(n=>({
+    name:'예시 '+MENU[weather][n]+'집', cat:CATS[n+1][0], info:'도보 '+(3+n*2)+'분 (예시)',
+    rating:(4.5-n*0.1).toFixed(1), count:320-n*50, demo:true
+  }));
+}
+async function search(){
+  if(!key || !pos) return sample();
+  const q = cat==='전체' ? '점심 '+keywords().join(' ')+' '+SEASON(new Date().getMonth()+1)[1] : cat+' '+keywords()[0];
+  const id = q+'|'+pos.lat.toFixed(3)+','+pos.lng.toFixed(3);
+  if(cache.has(id)) return cache.get(id);
+  const res = await fetch('https://places.googleapis.com/v1/places:searchText',{
+    method:'POST',
+    headers:{'Content-Type':'application/json','X-Goog-Api-Key':key,
+      'X-Goog-FieldMask':'places.displayName,places.location,places.rating,places.userRatingCount,places.formattedAddress,places.googleMapsUri'},
+    body:JSON.stringify({textQuery:q, languageCode:'ko', pageSize:20,
+      locationBias:{circle:{center:{latitude:pos.lat,longitude:pos.lng},radius:800}}})
+  });
+  if(!res.ok) throw new Error(res.status);
+  const data = await res.json();
+  const out = (data.places||[]).map(p=>{
+    const at={lat:p.location.latitude,lng:p.location.longitude}, m=distance(pos,at);
+    return {name:p.displayName.text, cat:cat==='전체'?'식':cat[0], m, ...at,
+      info:'약 '+m+'m · 도보 '+Math.max(1,Math.round(m*1.3/70))+'분', address:p.formattedAddress,
+      rating:p.rating?.toFixed(1), count:p.userRatingCount||0, url:p.googleMapsUri};
+  }).filter(s=>s.m<=1500)
+    // 리뷰가 적은 가게의 평점은 낮춰서 정렬
+    .sort((a,b)=>score(b)-score(a));
+  cache.set(id,out);
+  return out;
+}
+const score = s => s.rating ? (s.count*s.rating + 30*4.0)/(s.count+30) : 0;
+
+async function render(){
+  const mine=++seq;
+  chips($('weathers'), WEATHERS, weather, v=>{weather=v; render();});
+  chips($('cats'), CATS, cat, v=>{cat=v; render();});
+  const [season, dish] = SEASON(new Date().getMonth()+1);
+  $('headline').textContent = HEAD[weather] + (temp==null?'':' · 지금 '+temp+'°C');
+  $('menu').textContent = keywords().join(' · ') + (cat==='전체'||cat==='한식' ? ' · '+season+' 별미 '+dish : '');
+  shops=[]; lastPick=-1; $('go').disabled=true;
+  $('list').replaceChildren(el('p','sub','찾는 중…'));
+  let result, message='';
+  try { result = await search(); }
+  catch(e){ result=[]; message='검색에 실패했어요 ('+e.message+'). API 키와 연결 상태를 확인해 주세요.'; }
+  if(mine!==seq) return;
+  shops=result; $('go').disabled=!shops.length;
+  $('list').replaceChildren(...shops.map(s=>{
+    const b=el('button','card'), t=el('span');
+    t.append(el('strong',null,s.name), el('small',null,s.info), el('small',null,s.rating?'★ '+s.rating+' · 리뷰 '+s.count:'평점 없음'));
+    b.append(el('span','ico',s.cat), t); b.onclick=()=>open_(s); return b;
+  }));
+  if(!shops.length) $('list').replaceChildren(el('p','sub',message||'1.5km 안에서 찾지 못했어요. 다른 종류를 골라보세요.'));
+  $('source').textContent = shops[0]?.demo ? '예시 데이터예요 (실제 가게 아님)' : shops.length ? '가게·평점 출처: Google Maps' : '';
+}
+function show(id){ for(const v of ['home','pick','detail']) $(v).hidden = v!==id; scrollTo(0,0); }
+function open_(s){
+  current=s;
+  $('dName').textContent=s.name;
+  $('dInfo').textContent=[s.info,s.address].filter(Boolean).join(' · ');
+  $('dRate').textContent=s.rating?'★ '+s.rating:'평점 없음';
+  $('dCount').textContent=s.demo?'예시 수치':'리뷰 '+s.count+'개 · Google Maps';
+  const q=encodeURIComponent(s.name);
+  $('dGoogle').hidden=!s.url; if(s.url) $('dGoogle').href=s.url;
+  $('dKakao').href='https://map.kakao.com/link/search/'+q;
+  $('dNaver').href='https://map.naver.com/p/search/'+q;
+  $('dRoute').hidden=!!s.demo;
+  if(!s.demo) $('dRoute').href='https://map.kakao.com/link/to/'+encodeURIComponent(s.name.replaceAll(',',' '))+','+s.lat+','+s.lng;
+  show('detail');
+}
+function pickOne(){
+  const pool=shops.slice(0,8);
+  let i; do { i=Math.floor(Math.random()*pool.length) } while(pool.length>1 && i===lastPick);
+  lastPick=i; current=pool[i];
+  $('pickCard').replaceChildren(el('div','ico',current.cat), el('h1',null,current.name), el('div','sub',current.info),
+    el('div',null,current.rating?'★ '+current.rating+(current.demo?' (예시)':' (Google Maps)'):'평점 없음'));
+  show('pick');
+}
+$('go').onclick=pickOne;
+$('again').onclick=pickOne;
+$('choose').onclick=()=>open_(current);
+document.querySelectorAll('[data-back]').forEach(b=>b.onclick=()=>show('home'));
+$('key').value=key;
+$('save').onclick=()=>{ key=$('key').value.trim(); store.set(key); cache.clear(); render(); };
+
+async function loadWeather(){
+  const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${pos.lat.toFixed(3)}&longitude=${pos.lng.toFixed(3)}&current=temperature_2m,precipitation,weather_code`);
+  if(!r.ok) throw new Error(r.status);
+  const c=(await r.json()).current;
+  temp=Math.round(c.temperature_2m);
+  const wet = c.precipitation>0 || c.weather_code>=51;
+  weather = wet?'비·눈' : temp<=8?'추움' : temp>=26?'더움' : '맑음';
+}
+function start(){
+  render();
+  if(!navigator.geolocation){ $('loc').textContent='위치를 지원하지 않는 브라우저예요'; return; }
+  navigator.geolocation.getCurrentPosition(async p=>{
+    pos={lat:p.coords.latitude,lng:p.coords.longitude};
+    $('loc').textContent='현재 위치 기준';
+    try { await loadWeather(); } catch { $('loc').textContent='현재 위치 기준 · 날씨는 직접 골라주세요'; }
+    render();
+  }, ()=>{ $('loc').textContent='위치 권한이 꺼져 있어 예시를 보여드려요'; }, {timeout:10000});
+}
+start();
+</script>
+</body>
+</html>
