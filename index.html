@@ -43,6 +43,12 @@ label{font-size:14px;font-weight:700}
 .reel div div{height:72px;line-height:72px;font-size:22px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 12px}
 .result{display:flex;flex-direction:column;align-items:center;gap:12px;min-height:200px}
 button:disabled{opacity:.5;cursor:default}
+#addForm label{display:block;margin-top:14px}
+.item{position:relative}
+.item .card{padding-right:72px}
+.side{position:absolute;top:8px;right:8px;min-width:56px;border:1px solid #D8D2CC;border-radius:10px;background:#fff;font-size:13px;color:#5F5852}
+.group{font-size:14px;font-weight:700;margin:4px 0 8px}
+.card .visit{color:#1F1B18;font-weight:700}
 .box{border:1px solid #E6E1DC;border-radius:16px;padding:16px}
 details{font-size:14px}
 summary{min-height:44px;display:flex;align-items:center}
@@ -57,7 +63,9 @@ input{width:100%;min-height:44px;border:1px solid #D8D2CC;border-radius:10px;pad
   <div class="row" id="weathers"></div>
   <div class="rec"><b id="headline"></b><span id="menu"></span></div>
   <div class="row" id="cats"></div>
+  <div class="row"><button class="chip" id="favOpen"></button><button class="chip" id="mineOpen"></button><button class="chip" id="hideOpen"></button></div>
   <div id="list" aria-live="polite"></div>
+  <button class="btn line" id="addOpen">+ 식당 직접 추가</button>
   <div class="sub" id="source"></div>
   <button class="btn" id="go">못 고르겠어, 골라줘</button>
   <details>
@@ -66,6 +74,29 @@ input{width:100%;min-height:44px;border:1px solid #D8D2CC;border-radius:10px;pad
     <input id="key" type="password" autocomplete="off" aria-label="카카오 JavaScript 키" placeholder="JavaScript 키">
     <button class="btn line" id="save">저장하고 다시 검색</button>
   </details>
+</main>
+<main id="add" hidden>
+  <button class="link" data-back>← 목록으로</button>
+  <h1>식당 직접 추가</h1>
+  <form id="addForm">
+    <label for="aName">가게 이름 (필수)</label>
+    <input id="aName" required maxlength="40" autocomplete="off">
+    <label for="aCat">음식 종류</label>
+    <select id="aCat"></select>
+    <label for="aPlace">건물 이름·위치</label>
+    <input id="aPlace" maxlength="60" placeholder="예: 역삼빌딩 지하 1층" autocomplete="off">
+    <label for="aMemo">메모</label>
+    <textarea id="aMemo" rows="3" maxlength="200"></textarea>
+    <label for="aMax">앉을 수 있는 인원</label>
+    <select id="aMax"><option value="0">아직 몰라요</option><option value="3">3명까지</option><option value="4">4명까지</option><option value="5">5명 이상 가능</option></select>
+    <p><label><input type="checkbox" id="aHere" style="width:auto;min-height:0"> 지금 내 위치를 가게 위치로 저장 (거리·길찾기 표시)</label></p>
+    <button class="btn" type="submit">추가하기</button>
+  </form>
+</main>
+<main id="saved" hidden>
+  <button class="link" data-back>← 홈으로</button>
+  <h1 id="savedTitle"></h1>
+  <div id="savedList"></div>
 </main>
 <main id="pick" hidden>
   <button class="link" data-back>← 홈으로</button>
@@ -86,10 +117,15 @@ input{width:100%;min-height:44px;border:1px solid #D8D2CC;border-radius:10px;pad
     <select id="dMax"><option value="0">아직 몰라요</option><option value="3">3명까지</option><option value="4">4명까지</option><option value="5">5명 이상 가능</option></select>
     <div class="sub" id="dSaved" aria-live="polite">입력하면 이 기기에 자동 저장돼요</div>
   </div>
+  <div class="box"><b id="dVisits"></b></div>
+  <button class="btn" id="dVisit"></button>
+  <button class="btn line" id="dFav"></button>
+  <button class="btn line" id="dHide"></button>
   <a class="btn line" id="dTel">전화해서 자리 확인</a>
   <a class="btn kakao" id="dKakao" target="_blank" rel="noopener">카카오맵에서 보기</a>
   <a class="btn naver" id="dNaver" target="_blank" rel="noopener">네이버지도에서 보기</a>
   <a class="btn" id="dRoute" target="_blank" rel="noopener">길찾기 (카카오맵)</a>
+  <button class="btn line" id="dDelete">직접 추가한 식당 삭제</button>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -113,6 +149,86 @@ let people='2~3명', memos={};
 try { memos = JSON.parse(localStorage.getItem('memos')) || {}; } catch {}
 for(const m of Object.values(memos)) if(m.max===2) m.max=3;
 const buildings = new Map();
+let added=[];
+try { added = JSON.parse(localStorage.getItem('places')) || []; } catch {}
+function persist(){
+  try { localStorage.setItem('places',JSON.stringify(added)); localStorage.setItem('memos',JSON.stringify(memos)); return true; }
+  catch { return false; }
+}
+// 직접 추가한 식당 중 지금 고른 종류에 맞는 것. 위치를 저장한 곳은 1.5km 안에서만
+function load(k){ try { return JSON.parse(localStorage.getItem(k)) || []; } catch { return []; } }
+let favs=load('favs'), hidden=load('hidden');
+const has = (list,p) => list.some(x=>x.id===p.id);
+function keep(){
+  try { localStorage.setItem('favs',JSON.stringify(favs)); localStorage.setItem('hidden',JSON.stringify(hidden)); }
+  catch { alert('저장하지 못했어요. 앱을 닫으면 사라질 수 있어요.'); }
+  counts();
+}
+const day = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+let visits={};
+try { visits = JSON.parse(localStorage.getItem('visits')) || {}; } catch {}
+function visitCount(p){
+  const today=day(), year=(visits[p.id]||[]).filter(d=>d.slice(0,4)===today.slice(0,4));
+  return { year:year.length, month:year.filter(d=>d.slice(0,7)===today.slice(0,7)).length, today:year.includes(today) };
+}
+const visitText = p => { const v=visitCount(p); return v.year ? '이번 달 '+v.month+'번 · 올해 '+v.year+'번' : ''; };
+function toggleVisit(p){
+  const today=day(), list=(visits[p.id]||[]).filter(d=>d.slice(0,4)===today.slice(0,4));
+  visits[p.id] = list.includes(today) ? list.filter(d=>d!==today) : [...list,today];
+  try { localStorage.setItem('visits',JSON.stringify(visits)); }
+  catch { alert('저장하지 못했어요. 앱을 닫으면 사라질 수 있어요.'); }
+}
+function counts(){ $('favOpen').textContent='⭐ 자주 '+favs.length; $('mineOpen').textContent='✍️ 내 식당 '+added.length; $('hideOpen').textContent='🚫 제외 '+hidden.length; }
+function toggleFav(p){
+  if(has(favs,p)) favs=favs.filter(x=>x.id!==p.id);
+  else { favs.unshift({...p}); hidden=hidden.filter(x=>x.id!==p.id); }
+  keep();
+}
+function toggleHide(p){
+  if(has(hidden,p)) hidden=hidden.filter(x=>x.id!==p.id);
+  else {
+    if(!confirm(p.name+'을(를) 검색에서 제외할까요?')) return false;
+    hidden.unshift({...p}); favs=favs.filter(x=>x.id!==p.id);
+  }
+  keep(); return true;
+}
+function labels(){
+  $('dFav').textContent=has(favs,current)?'⭐ 자주 가는 곳에서 빼기':'⭐ 자주 가는 곳에 담기';
+  $('dHide').textContent=has(hidden,current)?'다시 검색에 포함하기':'🚫 검색에서 제외하기';
+  $('dVisits').textContent=visitText(current)||'올해 방문 기록이 없어요';
+  $('dVisit').textContent=visitCount(current).today?'오늘 방문 기록 취소':'✅ 오늘 갔어요';
+}
+function openSaved(kind){
+  const fav=kind==='fav', my=kind==='mine';
+  // 올해 많이 간 순서
+  const list=[...(fav?favs:my?added.map(mineItem):hidden)].sort((a,b)=>visitCount(b).year-visitCount(a).year);
+  $('savedTitle').textContent=fav?'⭐ 자주 가는 곳':my?'✍️ 직접 추가한 곳':'🚫 제외한 곳';
+  $('savedList').replaceChildren(...list.map(p=>{
+    const row=el('div','item'), b=el('button','card'), t=el('span'), x=el('button','side',fav?'빼기':my?'삭제':'복구');
+    const m = pos && p.lat!=null ? distance(pos,p) : null;
+    const now={...p, m, info:m==null?p.info:'약 '+m+'m'};
+    t.append(el('strong',null,p.name), el('small',null,now.info), el('small',null,p.type||''));
+    if(visitText(p)) t.append(el('small','visit',visitText(p)));
+    b.append(el('span','ico',p.cat), t); b.onclick=()=>open_(now);
+    x.onclick=()=>{ if(my) removeMine(p); else (fav?toggleFav:toggleHide)(p); openSaved(kind); };
+    row.append(b,x);
+    return row;
+  }));
+  if(!list.length) $('savedList').replaceChildren(el('p','sub',fav?'식당을 눌러 "자주 가는 곳에 담기"를 해보세요.':my?'"+ 식당 직접 추가"로 넣은 식당이 여기에 모여요.':'제외한 식당이 없어요.'));
+  show('saved');
+}
+const mineItem = p => ({...p, mine:true, cat:p.kind[0], type:p.kind+' · 내가 추가', info:'직접 추가한 곳'});
+function removeMine(p){
+  if(!confirm(p.name+'을(를) 삭제할까요?')) return false;
+  added=added.filter(x=>x.id!==p.id); favs=favs.filter(x=>x.id!==p.id); hidden=hidden.filter(x=>x.id!==p.id);
+  delete memos[p.id]; persist(); keep(); return true;
+}
+function own(){
+  return added.filter(p=>cat==='전체'||p.kind===cat).map(p=>{
+    const m = p.lat!=null && pos ? distance(pos,p) : null;
+    return {...p, mine:true, m, cat:p.kind[0], type:p.kind+' · 내가 추가', info:m==null?'직접 추가한 곳':'약 '+m+'m · 직접 추가한 곳'};
+  }).filter(p=>p.m==null||p.m<=1500);
+}
 let weather='맑음', cat='전체', pos=null, shops=[], current=null, lastPick=-1, seq=0, temp=null;
 const cache = new Map();
 const store = {
@@ -201,21 +317,32 @@ async function render(){
   if(mine!==seq) return;
   // 내 메모 기준: 인원 가능 확인한 곳 먼저, 자리가 모자란 곳은 뒤로
   const rank = p => { const max=memos[p.id]?.max; return !max ? 1 : max>=PEOPLE[people] ? 0 : 2; };
-  shops=[...result].sort((x,y)=>rank(x)-rank(y)); $('go').disabled=!shops.length;
-  $('list').replaceChildren(...shops.map(p=>{
+  counts();
+  shops=[...own(), ...result].filter(p=>!has(hidden,p)).sort((x,y)=>(!!y.mine - !!x.mine) || rank(x)-rank(y)); $('go').disabled=!shops.length;
+  $('list').replaceChildren(...shops.map((p,n)=>{
     const b=el('button','card'), t=el('span'), where=el('small'), note=memos[p.id];
-    t.append(el('strong',null,p.name), el('small',null,p.info), where, el('small',null,p.demo?'★ '+p.rating+' · 리뷰 '+p.count:p.type));
+    t.append(el('strong',null,(has(favs,p)?'⭐ ':'')+p.name), el('small',null,p.info), where, el('small',null,p.demo?'★ '+p.rating+' · 리뷰 '+p.count:p.type));
     if(note?.max) t.append(el('small','memo',rank(p)===0?'✓ '+people+' 가능 (내 메모)':people+' 자리 부족 (내 메모)'));
     if(note?.text) t.append(el('small','memo','메모: '+note.text));
+    if(visitText(p)) t.append(el('small','visit',visitText(p)));
     building(p).then(name=>{ where.textContent=name; });
-    b.append(el('span','ico',p.cat), t); b.onclick=()=>open_(p); return b;
+    b.append(el('span','ico',p.cat), t); b.onclick=()=>open_(p);
+    const row=el('div','item'), x=el('button','side','제외');
+    x.setAttribute('aria-label',p.name+' 검색에서 제외');
+    x.onclick=()=>{ if(toggleHide(p)) render(); };
+    row.append(b,x); // 묶음 제목
+    if(shops.some(s=>s.mine) && (n===0 || !!shops[n-1].mine!==!!p.mine)){
+      const box=el('div'); box.append(el('div','group',p.mine?'✍️ 직접 추가한 곳':'주변 식당'), row); return box;
+    }
+    return row;
   }));
-  if(!shops.length) $('list').replaceChildren(el('p','sub',message||'1km 안에서 찾지 못했어요. 다른 종류를 골라보세요.'));
-  $('source').textContent = shops[0]?.demo ? '예시 데이터예요 (실제 가게 아님)' : shops.length ? '가까운 순 · 출처: 카카오맵' : '';
+  if(!shops.length || message) $('list').append(el('p','sub',message||'1km 안에서 찾지 못했어요. 다른 종류를 골라보세요.'));
+  $('source').textContent = result[0]?.demo ? '예시 데이터예요 (실제 가게 아님)' : result.length ? '가까운 순 · 출처: 카카오맵' : '';
 }
 // 좌표로 건물 이름 찾기 (없으면 도로명 주소)
 function building(p){
   if(p.demo) return Promise.resolve('예시빌딩');
+  if(p.mine) return Promise.resolve(p.place||'');
   if(!buildings.has(p.id)) buildings.set(p.id, new Promise(ok=>{
     const K=kakao.maps.services;
     new K.Geocoder().coord2Address(p.lng,p.lat,(data,status)=>{
@@ -231,9 +358,10 @@ function saveMemo(){
   try { localStorage.setItem('memos',JSON.stringify(memos)); $('dSaved').textContent='저장했어요'; }
   catch { $('dSaved').textContent='저장하지 못했어요 (브라우저 저장 공간 확인)'; }
 }
-function show(id){ for(const v of ['home','pick','detail']) $(v).hidden = v!==id; scrollTo(0,0); }
+function show(id){ for(const v of ['home','add','saved','pick','detail']) $(v).hidden = v!==id; scrollTo(0,0); }
 function open_(s){
   current=s;
+  labels();
   $('dMemo').value=memos[s.id]?.text||'';
   $('dMax').value=memos[s.id]?.max||0;
   $('dSaved').textContent='입력하면 이 기기에 자동 저장돼요';
@@ -245,8 +373,9 @@ function open_(s){
   const q=encodeURIComponent(s.name);
   $('dKakao').href=s.url||'https://map.kakao.com/link/search/'+q;
   $('dNaver').href='https://map.naver.com/p/search/'+q;
-  $('dRoute').hidden=!!s.demo;
-  if(!s.demo) $('dRoute').href='https://map.kakao.com/link/to/'+encodeURIComponent(s.name.replaceAll(',',' '))+','+s.lat+','+s.lng;
+  $('dDelete').hidden=!s.mine;
+  $('dRoute').hidden=!!s.demo || s.lat==null;
+  if(!s.demo && s.lat!=null) $('dRoute').href='https://map.kakao.com/link/to/'+encodeURIComponent(s.name.replaceAll(',',' '))+','+s.lat+','+s.lng;
   building(s).then(name=>{ if(current===s) $('dInfo').textContent=[s.info,name,s.address!==name&&s.address].filter(Boolean).join(' · '); });
   show('detail');
 }
@@ -276,6 +405,32 @@ function pickOne(){
     $('again').disabled=$('choose').disabled=false;
   };
 }
+$('aCat').append(...CATS.slice(1).map(c=>el('option',null,c)));
+$('addOpen').onclick=()=>{
+  $('addForm').reset();
+  if(cat!=='전체') $('aCat').value=cat;
+  $('aHere').disabled=!pos;
+  show('add');
+};
+$('addForm').onsubmit=e=>{
+  e.preventDefault();
+  const name=$('aName').value.trim();
+  if(!name){ $('aName').focus(); return; }
+  const p={id:'my-'+Date.now(), name, kind:$('aCat').value, place:$('aPlace').value.trim()};
+  if($('aHere').checked && pos){ p.lat=pos.lat; p.lng=pos.lng; }
+  const text=$('aMemo').value.trim(), max=Number($('aMax').value);
+  added.unshift(p);
+  if(text||max) memos[p.id]={text,max};
+  if(!persist()) alert('저장하지 못했어요. 앱을 닫으면 사라질 수 있어요.');
+  cat=p.kind; show('home'); render();
+};
+$('dDelete').onclick=()=>{ if(removeMine(current)){ show('home'); render(); } };
+$('favOpen').onclick=()=>openSaved('fav');
+$('mineOpen').onclick=()=>openSaved('mine');
+$('dVisit').onclick=()=>{ toggleVisit(current); labels(); };
+$('hideOpen').onclick=()=>openSaved('hide');
+$('dFav').onclick=()=>{ toggleFav(current); labels(); };
+$('dHide').onclick=()=>{ if(toggleHide(current)) labels(); };
 $('go').onclick=pickOne;
 $('again').onclick=pickOne;
 $('choose').onclick=()=>open_(current);
